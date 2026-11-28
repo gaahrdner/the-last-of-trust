@@ -61,9 +61,15 @@ def run_cmd(cmd, timeout=30):
     return proc.stdout
 
 
+def clear_da_lockout():
+    """Clear TPM 2.0 Dictionary Attack lockout caused by disorderly BMC hard resets."""
+    subprocess.run(["tpm2_dictionarylockout", "-c"], capture_output=True, timeout=15)
+
+
 def ensure_ak():
     """Ensure a persistent TPM 2.0 Endorsement Key and Attestation Key exist."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    clear_da_lockout()
     if AK_PUB_PEM.exists() and AK_PUB_TSS.exists():
         # Verify handle still exists in TPM
         out = run_cmd(["tpm2_getcap", "handles-persistent"])
@@ -122,7 +128,7 @@ def generate_quote(nonce_hex, pcr_list="0,1,4,7,8,9,10"):
         sig_path = os.path.join(td, "quote.sig")
         pcr_path = os.path.join(td, "quote.pcrs")
 
-        run_cmd([
+        quote_cmd = [
             "tpm2_quote",
             "-c", AK_HANDLE,
             "-l", f"sha256:{pcr_list}",
@@ -131,7 +137,15 @@ def generate_quote(nonce_hex, pcr_list="0,1,4,7,8,9,10"):
             "-s", sig_path,
             "-o", pcr_path,
             "-g", "sha256",
-        ])
+        ]
+        try:
+            run_cmd(quote_cmd)
+        except RuntimeError as exc:
+            if "0x921" in str(exc) or "lockout" in str(exc).lower():
+                clear_da_lockout()
+                run_cmd(quote_cmd)
+            else:
+                raise
 
         return {
             "nonce": nonce_hex,
