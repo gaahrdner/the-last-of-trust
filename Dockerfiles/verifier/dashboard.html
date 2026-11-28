@@ -396,6 +396,71 @@
     @media (max-width: 640px) { .proof-metrics { grid-template-columns: 1fr; } }
     .metric-k { font-family: var(--sans); font-size: 12px; color: var(--ink-secondary); }
     .metric-v { font-family: var(--mono); font-size: 15px; font-weight: 700; margin-top: 3px; }
+
+    /* Cluster Node & Workload Eviction Grid */
+    .cluster-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      border-top: 1px solid var(--rule-strong);
+      border-bottom: 1px solid var(--rule);
+      padding: 16px 0;
+    }
+    @media (max-width: 780px) { .cluster-grid { grid-template-columns: 1fr; } }
+
+    .knode {
+      border-top: 3px solid var(--ok);
+      padding: 10px 12px 12px;
+      background: var(--paper);
+      border-right: 1px solid var(--rule);
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+    .knode:last-child { border-right: none; }
+    .knode.tainted {
+      border-top-color: var(--alert);
+      background: #fef2f2;
+    }
+    .knode-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .knode-name { font-family: var(--mono); font-size: 15px; font-weight: 700; }
+    .knode-role { font-family: var(--sans); font-size: 12px; color: var(--ink-secondary); margin: 2px 0 8px; }
+    .knode-meta {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      line-height: 1.5;
+      margin-bottom: 10px;
+    }
+    .pod-stack { display: flex; flex-direction: column; gap: 6px; min-height: 82px; }
+    .pod {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 8px;
+      border: 1px solid var(--rule);
+      background: var(--paper-tint);
+      border-radius: 3px;
+      font-family: var(--mono);
+      font-size: 12px;
+      animation: podArrive 0.35s ease;
+    }
+    .pod.moved {
+      border-color: var(--warn);
+      background: #fffbeb;
+    }
+    .pod.daemon {
+      border-style: dashed;
+      color: var(--ink-secondary);
+      background: var(--paper);
+    }
+    @keyframes podArrive {
+      from { opacity: 0; transform: translateX(-8px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
   </style>
 </head>
 <body>
@@ -467,7 +532,23 @@
       <aside class="sidenote" id="stage-sidenote"></aside>
     </section>
 
-    <!-- Band 2: TPM 2.0 PCR Ledger + UEFI Event Density Small Multiple -->
+    <!-- Band 2: Live Cluster & Workload Eviction Topology -->
+    <section class="band">
+      <div>
+        <h2>Cluster &amp; workload eviction</h2>
+        <p class="lead">
+          Live Kubernetes response to <span class="mono">tlot-host</span> attestation. When tampered or quarantined, <span class="mono">tlot-node-controller</span> revokes JWTs, applies <span class="mono">NoExecute</span>, and evicts sensitive pods onto healthy attested peers.
+        </p>
+        <div id="cluster-grid" class="cluster-grid"></div>
+      </div>
+      <aside class="sidenote">
+        <p><strong>Scheduler &amp; containment stream</strong></p>
+        <p id="cluster-summary">All nodes attested; workloads balanced across the cluster.</p>
+        <div id="cluster-events" class="log-list" style="margin-top:8px; max-height:200px;"></div>
+      </aside>
+    </section>
+
+    <!-- Band 3: TPM 2.0 PCR Ledger + UEFI Event Density Small Multiple -->
     <section class="band">
       <div>
         <h2>TPM 2.0 Platform Configuration Registers</h2>
@@ -727,6 +808,46 @@
       document.getElementById("chk-autoq").checked = Boolean(v.config?.auto_quarantine);
 
       renderChain(state);
+
+      // Cluster & Workload Eviction Visualization
+      const cluster = state.cluster || { nodes: [], events: [], mode: "trusted" };
+      document.getElementById("cluster-grid").innerHTML = (cluster.nodes || []).map(n => `
+        <div class="knode ${n.attested ? "" : "tainted"}">
+          <div class="knode-head">
+            <span class="knode-name">${n.name}</span>
+            <span class="mono ${n.attested ? "c-ok" : "c-alert"}">${n.attested ? "Ready" : "TAINTED"}</span>
+          </div>
+          <div class="knode-role">${n.role}</div>
+          <div class="knode-meta">
+            attested=${n.attested} · ${n.creds}<br/>
+            ${n.taint ? `<span class="c-alert">${n.taint}</span>` : `BMC ${n.bmc_power} · taint: none`}
+          </div>
+          <div class="pod-stack">
+            ${(n.pods || []).map(p => `
+              <div class="pod ${p.status === "Rescheduled" ? "moved" : ""} ${p.sensitive ? "" : "daemon"}">
+                <span>${p.name}</span>
+                <span class="${p.status === "Rescheduled" ? "c-warn" : (p.sensitive ? "c-ok" : "")}">${p.status}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `).join("");
+
+      const cSummary = document.getElementById("cluster-summary");
+      if (cluster.mode === "isolated") {
+        cSummary.innerHTML = `<span class="c-alert"><strong>Containment active:</strong></span> <span class="mono">tlot-host</span> tainted <span class="mono">NoExecute</span>; sensitive pods evicted to <span class="mono">worker-02</span> and <span class="mono">worker-03</span>. Only the <span class="mono">tlot-agent</span> DaemonSet remains for forensics.`;
+      } else {
+        cSummary.textContent = "All 3 nodes attested (trust.tlot.io/attested=true). Trigger ⚡ Inject /tmp, ⚡ Swap ROM, or BMC Off above to watch live eviction.";
+      }
+      const cEvents = (cluster.events || []).slice().reverse();
+      document.getElementById("cluster-events").innerHTML = cEvents.length
+        ? cEvents.map(ev => `
+            <div class="log-row ${ev.severity === "Critical" ? "flagged" : ""}">
+              <span class="log-path"><strong>${ev.kind}</strong> · ${ev.message}</span>
+              <span class="log-meta">${ev.timestamp.slice(11, 19)}</span>
+            </div>
+          `).join("")
+        : `<div class="log-row"><span class="log-path">No eviction events yet.</span></div>`;
 
       // PCR Ledger
       document.getElementById("ak-fp").textContent = shortHex(v.baseline?.ak_fingerprint_sha256, 28);

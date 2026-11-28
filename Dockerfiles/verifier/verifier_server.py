@@ -59,6 +59,111 @@ workload_state = {
     "last_workload_check": None,
 }
 
+cluster_state = {
+    "last_mode": "trusted",
+    "pods": [
+        {"name": "payments-api", "node": "tlot-host", "home": "tlot-host", "sensitive": True, "status": "Running"},
+        {"name": "secrets-proxy", "node": "tlot-host", "home": "tlot-host", "sensitive": True, "status": "Running"},
+        {"name": "auth-signer", "node": "worker-02", "home": "worker-02", "sensitive": True, "status": "Running"},
+        {"name": "vault-agent", "node": "worker-03", "home": "worker-03", "sensitive": True, "status": "Running"},
+        {"name": "tlot-agent", "node": "tlot-host", "home": "tlot-host", "sensitive": False, "status": "DaemonSet"},
+    ],
+    "events": [],
+}
+
+
+def record_cluster_event(kind, message, severity="OK"):
+    cluster_state["events"].append({
+        "timestamp": utc_now(),
+        "kind": kind,
+        "message": message,
+        "severity": severity,
+    })
+    if len(cluster_state["events"]) > 30:
+        del cluster_state["events"][:-30]
+
+
+def sync_cluster_state(verdict, bmc_power):
+    """Reconcile simulated K8s cluster pods & taints against live tlot-host trust state."""
+    isolated = (verdict == "UNTRUSTED") or (bmc_power in ("Paused", "Off"))
+    mode = "isolated" if isolated else "trusted"
+
+    with state_lock:
+        prev = cluster_state["last_mode"]
+        if isolated and prev != "isolated":
+            reason = "BMC ForceOff" if bmc_power in ("Paused", "Off") else "attestation UNTRUSTED"
+            record_cluster_event(
+                "NodeTainted",
+                f"tlot-host tainted trust.tlot.io/untrusted=true:NoExecute ({reason}); JWTs revoked",
+                severity="Critical",
+            )
+            targets = ["worker-02", "worker-03"]
+            ti = 0
+            for p in cluster_state["pods"]:
+                if p["node"] == "tlot-host" and p["sensitive"]:
+                    dest = targets[ti % len(targets)]
+                    ti += 1
+                    p["node"] = dest
+                    p["status"] = "Rescheduled"
+                    record_cluster_event(
+                        "PodEvicted",
+                        f"{p['name']} evicted from tlot-host → rescheduled on {dest} (new attested lease)",
+                        severity="Warning",
+                    )
+            cluster_state["last_mode"] = "isolated"
+        elif not isolated and prev == "isolated":
+            record_cluster_event(
+                "NodeRecovered",
+                "tlot-host passed attestation (TRUSTED); NoExecute taint cleared",
+                severity="OK",
+            )
+            for p in cluster_state["pods"]:
+                if p["sensitive"] and p["node"] != p["home"]:
+                    prev_node = p["node"]
+                    p["node"] = p["home"]
+                    p["status"] = "Running"
+                    record_cluster_event(
+                        "PodRebalanced",
+                        f"{p['name']} rebalanced from {prev_node} → tlot-host",
+                        severity="OK",
+                    )
+            cluster_state["last_mode"] = "trusted"
+
+        nodes = [
+            {
+                "name": "tlot-host",
+                "role": "live TPM 2.0 + IMA + BMC",
+                "attested": not isolated,
+                "taint": "trust.tlot.io/untrusted:NoExecute" if isolated else None,
+                "bmc_power": bmc_power or "Unknown",
+                "creds": "REVOKED" if isolated else "JWT active",
+                "pods": [dict(p) for p in cluster_state["pods"] if p["node"] == "tlot-host"],
+            },
+            {
+                "name": "worker-02",
+                "role": "healthy attested peer",
+                "attested": True,
+                "taint": None,
+                "bmc_power": "On",
+                "creds": "JWT active",
+                "pods": [dict(p) for p in cluster_state["pods"] if p["node"] == "worker-02"],
+            },
+            {
+                "name": "worker-03",
+                "role": "healthy attested peer",
+                "attested": True,
+                "taint": None,
+                "bmc_power": "On",
+                "creds": "JWT active",
+                "pods": [dict(p) for p in cluster_state["pods"] if p["node"] == "worker-03"],
+            },
+        ]
+        return {
+            "mode": mode,
+            "nodes": nodes,
+            "events": list(cluster_state["events"][-12:]),
+        }
+
 runtime_config = {
     "auto_quarantine": os.environ.get("AUTO_QUARANTINE", "false").lower() == "true",
     "attest_interval_seconds": int(os.environ.get("ATTEST_INTERVAL_SECONDS", "0")),
@@ -769,12 +874,16 @@ def build_dashboard_state():
             "last_workload_check": workload_state["last_workload_check"],
         }
 
+    verdict_now = (baseline_summary or {}).get("last_attestation", {}).get("verdict") if baseline_summary else None
+    cluster_view = sync_cluster_state(verdict_now, bmc_info.get("power_state"))
+
     return {
         "timestamp": utc_now(),
         "host": host_info,
         "bmc": bmc_info,
         "nodes": load_fleet_nodes(),
         "workload": wl_summary,
+        "cluster": cluster_view,
         "verifier": {
             "enrolled": baseline_summary is not None,
             "baseline": baseline_summary,
