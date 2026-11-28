@@ -2,6 +2,8 @@
 
 A containerized **TPM 2.0 Measured Boot, Linux IMA, Remote Attestation, and Redfish BMC** security testbed.
 
+![The Last of Trust — Live Measured Boot, IMA Replay, and Cluster Eviction Dashboard](docs/images/dashboard.jpg)
+
 ## Architecture
 
 The testbed runs three real, networked services in Docker Compose across two isolated networks:
