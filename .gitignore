@@ -5,6 +5,7 @@ firmware/*.bin
 firmware/*.qcow2
 firmware/*.iso
 firmware/active-firmware.json
+firmware/firmware-profile
 firmware/build/
 
 # Runtime logs and state

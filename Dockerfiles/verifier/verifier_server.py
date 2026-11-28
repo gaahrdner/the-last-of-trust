@@ -233,6 +233,11 @@ def enroll_host(pcr_list=DEFAULT_PCRS):
         if e["file_hash"] not in ima_baseline[e["path"]]:
             ima_baseline[e["path"]].append(e["file_hash"])
 
+    try:
+        ev_baseline = decode_uefi_eventlog()
+    except Exception:
+        ev_baseline = None
+
     baseline = {
         "enrolled_at": utc_now(),
         "host": health.get("hostname", "tlot-host"),
@@ -242,6 +247,7 @@ def enroll_host(pcr_list=DEFAULT_PCRS):
         "ak_fingerprint_sha256": ak["fingerprint_sha256"],
         "pcr_selection": pcr_list,
         "golden_pcrs": {str(k): v for k, v in quote["pcrs"].items()},
+        "eventlog_baseline": ev_baseline,
         "ima_entry_count": ima.get("count", 0),
         "ima_baseline": ima_baseline,
         "last_attestation": None,
@@ -375,9 +381,15 @@ def attest_host(quarantine_on_fail=None):
     except Exception:
         ima_replay_valid = False
 
-    # Decode UEFI TPM 2.0 binary event log
+    # Decode UEFI TPM 2.0 binary event log & diff against enrolled baseline
     try:
         eventlog_summary = decode_uefi_eventlog()
+        ev_base = baseline.get("eventlog_baseline") or {}
+        if ev_base.get("sha256") and eventlog_summary.get("sha256"):
+            eventlog_summary["changed_from_baseline"] = (
+                ev_base["sha256"] != eventlog_summary["sha256"]
+            )
+            eventlog_summary["baseline_sha256"] = ev_base["sha256"]
     except Exception as exc:
         eventlog_summary = {"available": False, "decoded": False, "error": str(exc)}
 
@@ -927,6 +939,23 @@ class VerifierHandler(BaseHTTPRequestHandler):
             elif self.path == "/api/v1/demo/workload":
                 code, res = call_protected_workload(mint_if_trusted=True)
                 self._send_json(code, res)
+            elif self.path == "/api/v1/bmc/firmware-swap":
+                profile = body.get("profile", "")
+                if not profile:
+                    # Auto-toggle between standard and secboot
+                    fw_data = bmc_request(
+                        "/redfish/v1/UpdateService/FirmwareInventory/host-firmware",
+                        method="GET",
+                        timeout=3,
+                    )
+                    cur = fw_data.get("Oem", {}).get("TheLastOfTrust", {}).get("profile", "standard")
+                    profile = "secboot" if cur == "standard" else "standard"
+                res = bmc_request(
+                    "/redfish/v1/UpdateService/Actions/UpdateService.SimpleUpdate",
+                    method="POST",
+                    payload={"ImageURI": f"firmware://{profile}"},
+                )
+                self._send_json(202, res)
             elif self.path == "/api/v1/bmc/reset":
                 reset_type = body.get("ResetType", "")
                 res = bmc_request(

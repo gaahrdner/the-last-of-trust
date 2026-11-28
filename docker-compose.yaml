@@ -62,7 +62,7 @@ services:
         ipv4_address: 10.101.0.20
     volumes:
       - bmc-data:/var/lib/bmc
-      - ./firmware:/firmware:ro
+      - ./firmware:/firmware
       - ./logs/bmc:/logs
     ports:
       - "8443:443"    # Redfish HTTPS API (root:0penBmc)

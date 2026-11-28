@@ -36,33 +36,42 @@ fi
 log "TPM 2.0 emulator ready (pid=${TPM_PID})"
 
 # 2. Select architecture-appropriate QEMU, UEFI firmware, and cloud image
+#    Supports live firmware profile switching via /firmware/firmware-profile (standard | secboot)
+PROFILE_FILE="${FIRMWARE_DIR}/firmware-profile"
+if [ -f "$PROFILE_FILE" ]; then
+    FW_PROFILE="$(tr -d '[:space:]' < "$PROFILE_FILE")"
+else
+    FW_PROFILE="$( [ "$SECURE_BOOT" = "true" ] && echo secboot || echo standard )"
+    echo "$FW_PROFILE" > "$PROFILE_FILE"
+fi
+
 if [ "$HOST_ARCH" = "aarch64" ] || [ "$HOST_ARCH" = "arm64" ]; then
     DEB_ARCH="arm64"
     QEMU_BIN="qemu-system-aarch64"
-    if [ "$SECURE_BOOT" = "true" ]; then
+    if [ "$FW_PROFILE" = "secboot" ]; then
         FW_CODE="/usr/share/AAVMF/AAVMF_CODE.secboot.fd"
         FW_VARS_SRC="/usr/share/AAVMF/AAVMF_VARS.ms.fd"
         FW_NAME="AAVMF (EDK II UEFI ARM64 Secure Boot + TPM 2.0)"
     else
-        FW_CODE="/usr/share/AAVMF/AAVMF_CODE.fd"
+        FW_CODE="/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd"
         FW_VARS_SRC="/usr/share/AAVMF/AAVMF_VARS.fd"
-        FW_NAME="AAVMF (EDK II UEFI ARM64 with TPM 2.0)"
+        FW_NAME="AAVMF (EDK II UEFI ARM64 Standard + TPM 2.0)"
     fi
 else
     DEB_ARCH="amd64"
     QEMU_BIN="qemu-system-x86_64"
-    if [ "$SECURE_BOOT" = "true" ]; then
+    if [ "$FW_PROFILE" = "secboot" ]; then
         FW_CODE="/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"
         FW_VARS_SRC="/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
         FW_NAME="OVMF (EDK II UEFI x86_64 Secure Boot + TPM 2.0)"
     else
         FW_CODE="/usr/share/OVMF/OVMF_CODE_4M.fd"
         FW_VARS_SRC="/usr/share/OVMF/OVMF_VARS_4M.fd"
-        FW_NAME="OVMF (EDK II UEFI x86_64 with TPM 2.0)"
+        FW_NAME="OVMF (EDK II UEFI x86_64 Standard + TPM 2.0)"
     fi
 fi
 
-FW_VARS="${STATE_DIR}/efi_vars.fd"
+FW_VARS="${STATE_DIR}/efi_vars_${FW_PROFILE}.fd"
 if [ ! -f "$FW_VARS" ]; then
     cp "$FW_VARS_SRC" "$FW_VARS"
 fi
@@ -81,6 +90,7 @@ FW_SIZE="$(stat -c%s "$FW_CODE")"
 cat > "${FIRMWARE_DIR}/active-firmware.json" <<EOF
 {
   "id": "host-firmware",
+  "profile": "${FW_PROFILE}",
   "name": "${FW_NAME}",
   "path": "${FW_CODE}",
   "architecture": "${HOST_ARCH}",
@@ -91,7 +101,7 @@ cat > "${FIRMWARE_DIR}/active-firmware.json" <<EOF
   "updated_at": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 }
 EOF
-log "Active firmware: ${FW_NAME} (sha256=${FW_SHA256:0:16}...)"
+log "Active firmware: ${FW_NAME} (profile=${FW_PROFILE}, sha256=${FW_SHA256:0:16}...)"
 
 # 3. Prepare Ubuntu 24.04 cloud image (built-in TPM 2.0 TIS + IMA) + cloud-init seed ISO
 BASE_IMAGE="${STATE_DIR}/ubuntu-24.04-cloudimg-${DEB_ARCH}.qcow2"

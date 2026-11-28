@@ -1,4 +1,4 @@
-.PHONY: help build up down restart status logs ui ssh pcrs ima eventlog enroll attest history workload metrics bmc-status bmc-firmware bmc-reset attack-injection attack-replay attack-quarantine test clean
+.PHONY: help build up down restart status logs ui ssh pcrs ima eventlog enroll attest history workload metrics bmc-status bmc-firmware bmc-reset attack-injection attack-replay attack-quarantine attack-firmware-swap test clean
 
 BMC_AUTH ?= root:0penBmc
 
@@ -73,6 +73,9 @@ attack-replay: ## Run attack 02: TPM 2.0 quote replay with stale nonce
 
 attack-quarantine: ## Run attack 03: tamper -> BMC ForceOff quarantine -> Redfish recovery
 	./scripts/attacks/03-bmc-quarantine.sh
+
+attack-firmware-swap: ## Run attack 04: live UEFI firmware swap via Redfish SimpleUpdate (PCR 0/4/7 drift)
+	./scripts/attacks/04-firmware-swap.sh
 
 test: ## Run full end-to-end verification (measured boot, Redfish, attestation, tamper detection)
 	./scripts/verify.sh

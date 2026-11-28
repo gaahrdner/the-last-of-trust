@@ -373,6 +373,7 @@
       <button class="danger" onclick="doBmcReset('ForceOff')">BMC ForceOff</button>
       <button onclick="doBmcReset('On')">BMC Power On</button>
       <button onclick="doBmcReset('ForceRestart')">BMC Restart</button>
+      <button class="danger" onclick="doFirmwareSwap()">Swap firmware ROM</button>
       <span class="toolbar-sep" aria-hidden="true"></span>
       <label class="toggle">
         <input type="checkbox" id="chk-monitor" onchange="updateMonitorConfig()" />
@@ -868,6 +869,19 @@
       if (r.ok) showNotice(`BMC Redfish: ${d.message}`);
       else showNotice(`BMC error: ${d.error}`, true);
       setTimeout(refresh, 500);
+    }
+
+    async function doFirmwareSwap() {
+      showNotice("Staging alternate UEFI firmware ROM via Redfish UpdateService.SimpleUpdate and cold-rebooting host…", true);
+      const r = await fetch("/api/v1/bmc/firmware-swap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      const d = await r.json();
+      if (r.ok) showNotice(`Firmware swapped to '${d.profile}'. Host is cold-rebooting (~35s); run attestation once online to observe PCR 0/7 drift.`, true);
+      else showNotice(`Firmware swap failed: ${d.error}`, true);
+      setTimeout(refresh, 1500);
     }
 
     async function updateMonitorConfig() {

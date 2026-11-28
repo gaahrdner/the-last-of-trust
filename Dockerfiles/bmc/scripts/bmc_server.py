@@ -323,6 +323,15 @@ class RedfishHandler(BaseHTTPRequestHandler):
                 "FirmwareInventory": {
                     "@odata.id": "/redfish/v1/UpdateService/FirmwareInventory"
                 },
+                "Actions": {
+                    "#UpdateService.SimpleUpdate": {
+                        "target": "/redfish/v1/UpdateService/Actions/UpdateService.SimpleUpdate",
+                        "ImageURI@Redfish.AllowableValues": [
+                            "firmware://standard",
+                            "firmware://secboot",
+                        ],
+                    }
+                },
             })
         elif path == "/redfish/v1/UpdateService/FirmwareInventory":
             self._send_json(200, {
@@ -386,6 +395,36 @@ class RedfishHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 record_audit(f"ComputerSystem.Reset:{reset_type}", str(exc), severity="Critical")
                 self._send_json(502, {"error": f"QMP command failed: {exc}"})
+        elif path == "/redfish/v1/UpdateService/Actions/UpdateService.SimpleUpdate":
+            uri = body.get("ImageURI", "")
+            profile = body.get("profile", "")
+            if not profile and uri.startswith("firmware://"):
+                profile = uri.replace("firmware://", "", 1).strip()
+            if profile not in ("standard", "secboot"):
+                self._send_json(400, {
+                    "error": f"Unsupported firmware profile '{profile or uri}'",
+                    "allowable_values": ["firmware://standard", "firmware://secboot"],
+                })
+                return
+            profile_file = Path("/firmware/firmware-profile")
+            profile_file.write_text(profile + "\n", encoding="utf-8")
+            record_audit(
+                "UpdateService.SimpleUpdate",
+                f"Staged firmware profile '{profile}' and triggered host cold reboot via QMP quit",
+                severity="Warning",
+            )
+            try:
+                qmp_execute("quit")
+            except Exception as exc:
+                # QMP may close socket immediately upon quit — that's expected
+                if "closed" not in str(exc).lower():
+                    record_audit("UpdateService.SimpleUpdate", f"QMP quit notice: {exc}", severity="Warning")
+            self._send_json(202, {
+                "status": "accepted",
+                "profile": profile,
+                "ImageURI": f"firmware://{profile}",
+                "message": f"Firmware swapped to '{profile}'; host cold-rebooting with new UEFI ROM",
+            })
         elif path == "/redfish/v1/Managers/bmc/LogServices/Audit/Entries":
             action = body.get("Name", "Security.Event")
             message = body.get("Message", "")
