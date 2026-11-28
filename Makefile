@@ -1,4 +1,4 @@
-.PHONY: help build up down restart status logs ui ssh pcrs ima eventlog enroll attest history bmc-status bmc-firmware bmc-reset attack-injection attack-replay attack-quarantine test clean
+.PHONY: help build up down restart status logs ui ssh pcrs ima eventlog enroll attest history workload metrics bmc-status bmc-firmware bmc-reset attack-injection attack-replay attack-quarantine test clean
 
 BMC_AUTH ?= root:0penBmc
 
@@ -46,6 +46,12 @@ attest: ## Run cryptographic TPM 2.0 remote attestation against the host
 
 history: ## Show recent attestation history from verifier
 	curl -sf http://127.0.0.1:8888/api/v1/history | jq .
+
+workload: ## Request a secret from the attestation-gated workload (:8090/secret)
+	curl -s -X POST http://127.0.0.1:8888/api/v1/demo/workload | jq .
+
+metrics: ## Fetch Prometheus exposition metrics from verifier
+	curl -sf http://127.0.0.1:8888/metrics
 
 bmc-status: ## Query host state via BMC Redfish API
 	curl -skf -u $(BMC_AUTH) https://127.0.0.1:8443/redfish/v1/Systems/host | jq .

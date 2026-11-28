@@ -28,7 +28,8 @@ jobs:
           python3 -m py_compile \
             Dockerfiles/host/scripts/tlot_agent.py \
             Dockerfiles/bmc/scripts/bmc_server.py \
-            Dockerfiles/verifier/verifier_server.py
+            Dockerfiles/verifier/verifier_server.py \
+            Dockerfiles/workload/workload_server.py
 
       - name: Validate Docker Compose config
         run: docker compose config -q

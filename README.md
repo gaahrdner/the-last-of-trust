@@ -116,7 +116,8 @@ See [docs/MEASURED_BOOT_ARCHITECTURE.md](docs/MEASURED_BOOT_ARCHITECTURE.md) for
 | `tlot-host` | `2222` | SSH to Ubuntu 24.04 guest (`lab` / `lab`) |
 | `tlot-host` | `8081` | Host attestation agent HTTP API (`/health`, `/tpm/pcrs`, `/tpm/ak`, `/tpm/quote`, `/tpm/eventlog`, `/ima/log`, `/ima/binary`) |
 | `tlot-bmc` | `8443` | Redfish HTTPS API (Basic Auth `root:0penBmc`) |
-| `tlot-verifier` | `8888` | Live Web Dashboard (`http://localhost:8888`) & Remote Attestation API (`/api/v1/dashboard`, `/api/v1/enroll`, `/api/v1/attest`, `/api/v1/eventlog`) |
+| `tlot-verifier` | `8888` | Live Tufte Web Dashboard (`http://localhost:8888`), Attestation API, Fleet Registry (`/api/v1/nodes`), Workload JWT Issuer (`/api/v1/workload/*`), and Prometheus `/metrics` |
+| `tlot-workload` | `8090` | Attestation-gated live workload API (`/secret`) — grants access only to valid, unrevoked TPM-bound JWTs |
 
 ## Custom Coreboot Firmware (Optional, x86_64)
 

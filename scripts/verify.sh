@@ -72,7 +72,24 @@ pass "Quote replay with stale nonce rejected (HTTP 401)"
 
 echo "=== 6. Verifying tamper detection & BMC out-of-band auto-quarantine ==="
 ./scripts/attacks/03-bmc-quarantine.sh >/dev/null
+sleep 2
 pass "Untrusted execution detected, host quarantined via BMC ForceOff, and recovered via Redfish On"
+
+echo "=== 7. Verifying attested workload JWT gate, revocation & Prometheus /metrics ==="
+curl -sf -X POST "${VERIFIER_URL}/api/v1/enroll" >/dev/null
+curl -sf -X POST "${VERIFIER_URL}/api/v1/attest" >/dev/null
+WL_OK=$(curl -sf -X POST "${VERIFIER_URL}/api/v1/demo/workload")
+[ "$(echo "$WL_OK" | jq -r '.access')" = "GRANTED" ] || fail "Expected workload access GRANTED when TRUSTED"
+pass "Protected workload granted secret (lease=$(echo "$WL_OK" | jq -r '.token_jti'))"
+
+curl -s -X POST -H 'Content-Type: application/json' -d '{"quarantine":false}' "${VERIFIER_URL}/api/v1/demo/tamper" >/dev/null
+WL_CODE=$(curl -s -o /tmp/tlot_wl.json -w "%{http_code}" -X POST "${VERIFIER_URL}/api/v1/demo/workload")
+[ "$WL_CODE" = "403" ] || fail "Expected HTTP 403 REVOKED after tamper, got ${WL_CODE}"
+pass "Workload access immediately revoked after tamper (HTTP 403, $(jq -r '.reason' /tmp/tlot_wl.json))"
+rm -f /tmp/tlot_wl.json
+
+curl -sf "${VERIFIER_URL}/metrics" | grep -q "tlot_workload_tokens_revoked_total" || fail "Prometheus /metrics missing counters"
+pass "Prometheus /metrics exposition verified"
 
 echo ""
 echo "ALL END-TO-END CHECKS PASSED!"

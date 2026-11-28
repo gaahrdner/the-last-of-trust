@@ -366,6 +366,7 @@
       <button class="primary" onclick="doEnroll()">Enroll &amp; trust</button>
       <button onclick="doAttest(false)">Run attestation</button>
       <button class="danger" onclick="doTamperDemo()">Simulate tamper</button>
+      <button onclick="doWorkloadCheck()">Request workload secret</button>
       <button class="danger" onclick="doAttest(true)">Attest + quarantine</button>
       <button onclick="doReplayDemo()">Test quote replay</button>
       <span class="toolbar-sep" aria-hidden="true"></span>
@@ -442,7 +443,27 @@
       </aside>
     </section>
 
-    <!-- Band 4: Runtime IMA Stream + Out-of-Band BMC Audit -->
+    <!-- Band 4: Attested Workload Access Gate & Fleet Registry -->
+    <section class="band">
+      <div>
+        <h2>Attested workload access gate</h2>
+        <p class="lead">
+          Live workload <span class="mono">tlot-workload (:8090/secret)</span> only serves secrets to callers presenting an unrevoked, 30-second TPM-bound JWT. The instant the host becomes <span class="mono">UNTRUSTED</span>, active leases are revoked automatically.
+        </p>
+        <div id="workload-metrics" class="proof-metrics"></div>
+        <div id="workload-result" class="log-list"></div>
+      </div>
+      <aside class="sidenote">
+        <p><strong>Fleet registry &amp; metrics</strong></p>
+        <p id="fleet-summary">1 node registered.</p>
+        <div id="fleet-list" class="log-list" style="margin-top:8px; max-height:140px;"></div>
+        <p style="margin-top: 12px;">
+          Prometheus exposition: <a href="/metrics" target="_blank" style="color:var(--link);" class="mono">/metrics</a>
+        </p>
+      </aside>
+    </section>
+
+    <!-- Band 5: Runtime IMA Stream + Out-of-Band BMC Audit -->
     <section class="band">
       <div>
         <h2>Recent Linux IMA measurements</h2>
@@ -700,6 +721,42 @@
         ].join("");
       }
 
+      // Attested Workload Gate & Fleet Registry
+      const wl = state.workload || {};
+      const lwc = wl.last_workload_check;
+      const wlGranted = lwc?.access === "GRANTED";
+      const wlRevoked = lwc && lwc.access !== "GRANTED";
+      document.getElementById("workload-metrics").innerHTML = `
+        <div>
+          <div class="metric-k">Workload Access</div>
+          <div class="metric-v ${wlGranted ? "c-ok" : wlRevoked ? "c-alert" : ""}">
+            ${lwc ? `${lwc.access} (HTTP ${lwc.http_status})` : "Not tested"}
+          </div>
+        </div>
+        <div>
+          <div class="metric-k">Active TPM-Bound JWT</div>
+          <div class="metric-v ${wl.active_token_revoked ? "c-alert" : ""}">
+            ${wl.active_token_jti ? `${wl.active_token_jti} (${wl.active_token_revoked ? "REVOKED" : wl.active_token_ttl + "s TTL"})` : "None"}
+          </div>
+        </div>
+        <div>
+          <div class="metric-k">Leases Issued / Revoked</div>
+          <div class="metric-v">${wl.tokens_issued ?? 0} / ${wl.tokens_revoked ?? 0}</div>
+        </div>
+      `;
+      document.getElementById("workload-result").innerHTML = lwc
+        ? `<div class="log-row ${wlGranted ? "" : "flagged"}"><span class="log-path">${wlGranted ? `Secret granted: ${lwc.secret} · bound AK ${lwc.bound_ak_fp}` : `Access blocked: ${lwc.reason}`}</span><span class="log-meta">${(lwc.timestamp || "").slice(11, 19)}</span></div>`
+        : `<div class="log-row"><span class="log-path">Click Request workload secret while TRUSTED, then click Simulate tamper and request again to watch revocation in real time.</span></div>`;
+
+      const nodes = state.nodes || [];
+      document.getElementById("fleet-summary").textContent = `${nodes.length} node(s) registered in verifier fleet.`;
+      document.getElementById("fleet-list").innerHTML = nodes.map(n => `
+        <div class="log-row">
+          <span class="log-path">${n.id} (${n.kind})</span>
+          <span class="log-meta">${n.agent_url}</span>
+        </div>
+      `).join("");
+
       // IMA Recent Stream
       const imaRecent = (host.ima_recent || []).slice().reverse();
       document.getElementById("ima-list").innerHTML = imaRecent.length
@@ -757,9 +814,21 @@
       });
       const d = await r.json();
       if (d.verdict === "UNTRUSTED") {
-        showNotice(`UNTRUSTED · IMA detected ${d.tamper?.executed} and extended TPM 2.0 PCR 10.`, true);
+        showNotice(`UNTRUSTED · IMA detected ${d.tamper?.executed}, extended PCR 10, and revoked active workload tokens.`, true);
       } else {
         showNotice(`Tamper demo error: ${d.error || d.verdict}`, true);
+      }
+      refresh();
+    }
+
+    async function doWorkloadCheck() {
+      showNotice("Requesting protected secret from tlot-workload (:8090/secret) with TPM-bound JWT…");
+      const r = await fetch("/api/v1/demo/workload", { method: "POST" });
+      const d = await r.json();
+      if (r.ok && d.access === "GRANTED") {
+        showNotice(`ACCESS GRANTED · workload released secret for attested lease ${d.token_jti} (${d.expires_in_seconds}s TTL).`);
+      } else {
+        showNotice(`ACCESS ${d.access || "DENIED"} (HTTP ${r.status}) · ${d.reason || d.error}`, true);
       }
       refresh();
     }

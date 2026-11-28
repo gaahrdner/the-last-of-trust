@@ -94,9 +94,28 @@ services:
       - BMC_URL=https://10.101.0.20:443
       - BMC_USER=root
       - BMC_PASS=0penBmc
+      - WORKLOAD_URL=http://10.101.0.40:8090
       - AUTO_QUARANTINE=${AUTO_QUARANTINE:-false}
       - ATTEST_INTERVAL_SECONDS=${ATTEST_INTERVAL_SECONDS:-0}
       - VERIFIER_PORT=8888
     depends_on:
       - host
+    restart: unless-stopped
+
+  # Attestation-gated live workload (requires valid, unrevoked TPM-bound JWT)
+  workload:
+    build:
+      context: ./Dockerfiles/workload
+      dockerfile: Dockerfile
+    container_name: tlot-workload
+    networks:
+      mgmt-net:
+        ipv4_address: 10.101.0.40
+    ports:
+      - "${WORKLOAD_PORT:-8090}:8090" # Protected workload API (/secret)
+    environment:
+      - VERIFIER_URL=http://10.101.0.30:8888
+      - WORKLOAD_PORT=8090
+    depends_on:
+      - verifier
     restart: unless-stopped

@@ -16,6 +16,7 @@ Performs real cryptographic remote attestation against tlot-host:
 import base64
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -35,12 +36,28 @@ HOST_AGENT_TOKEN = os.environ.get("TLOT_AGENT_TOKEN", "")
 BMC_URL = os.environ.get("BMC_URL", "https://10.101.0.20:443")
 BMC_USER = os.environ.get("BMC_USER", "root")
 BMC_PASS = os.environ.get("BMC_PASS", "0penBmc")
+WORKLOAD_URL = os.environ.get("WORKLOAD_URL", "http://10.101.0.40:8090")
 PORT = int(os.environ.get("VERIFIER_PORT", "8888"))
 STATE_DIR = Path("/var/lib/verifier")
 BASELINE_FILE = STATE_DIR / "baseline.json"
 AK_PEM_FILE = STATE_DIR / "host_ak.pem"
+NODES_FILE = STATE_DIR / "nodes.json"
 DASHBOARD_FILE = Path("/opt/verifier/dashboard.html")
 DEFAULT_PCRS = "0,1,4,7,8,9,10"
+TOKEN_TTL_SECONDS = int(os.environ.get("WORKLOAD_TOKEN_TTL", "30"))
+
+TOKEN_SECRET = secrets.token_bytes(32)
+state_lock = threading.Lock()
+workload_state = {
+    "revocation_epoch": 1,
+    "tokens_issued": 0,
+    "tokens_revoked": 0,
+    "attestations_total": 0,
+    "attestations_failed": 0,
+    "active_token": None,
+    "active_claims": None,
+    "last_workload_check": None,
+}
 
 runtime_config = {
     "auto_quarantine": os.environ.get("AUTO_QUARANTINE", "false").lower() == "true",
@@ -404,6 +421,14 @@ def attest_host(quarantine_on_fail=None):
         "verifier_error": None if sig_ok else (stderr or stdout),
     }
 
+    with state_lock:
+        workload_state["attestations_total"] += 1
+        if not trusted:
+            workload_state["attestations_failed"] += 1
+            workload_state["revocation_epoch"] += 1
+            if workload_state["active_token"] is not None:
+                workload_state["tokens_revoked"] += 1
+
     with history_lock:
         attest_history.append({
             "timestamp": result["timestamp"],
@@ -419,6 +444,221 @@ def attest_host(quarantine_on_fail=None):
     baseline["last_attestation"] = result
     BASELINE_FILE.write_text(json.dumps(baseline, indent=2), encoding="utf-8")
     return result
+
+
+def b64url_encode(raw_bytes):
+    return base64.urlsafe_b64encode(raw_bytes).rstrip(b"=").decode("ascii")
+
+
+def b64url_decode(text):
+    pad = "=" * ((4 - len(text) % 4) % 4)
+    return base64.urlsafe_b64decode((text + pad).encode("ascii"))
+
+
+def load_fleet_nodes():
+    nodes = [{
+        "id": "tlot-host",
+        "agent_url": HOST_AGENT_URL,
+        "bmc_url": BMC_URL,
+        "kind": "qemu-uefi-swtpm",
+        "registered_at": "builtin",
+    }]
+    if NODES_FILE.exists():
+        try:
+            extra = json.loads(NODES_FILE.read_text(encoding="utf-8"))
+            if isinstance(extra, list):
+                nodes.extend(extra)
+        except Exception:
+            pass
+    return nodes
+
+
+def register_fleet_node(node_id, agent_url, bmc_url="", kind="live-host"):
+    if not node_id or not agent_url:
+        raise ValueError("node_id and agent_url are required")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    extra = []
+    if NODES_FILE.exists():
+        try:
+            extra = json.loads(NODES_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            extra = []
+    extra = [n for n in extra if n.get("id") != node_id]
+    entry = {
+        "id": node_id,
+        "agent_url": agent_url,
+        "bmc_url": bmc_url,
+        "kind": kind,
+        "registered_at": utc_now(),
+    }
+    extra.append(entry)
+    NODES_FILE.write_text(json.dumps(extra, indent=2), encoding="utf-8")
+    return entry
+
+
+def issue_workload_token():
+    """Mint a short-lived HS256 JWT bound to the host's TPM AK and PCRs when TRUSTED."""
+    if not BASELINE_FILE.exists():
+        raise PermissionError("Host is not enrolled. Enroll and attest first.")
+    baseline = json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
+    att = baseline.get("last_attestation")
+    if not att or att.get("verdict") != "TRUSTED":
+        raise PermissionError("Attestation required: host verdict is not TRUSTED.")
+
+    now = int(time.time())
+    with state_lock:
+        epoch = workload_state["revocation_epoch"]
+        claims = {
+            "iss": "tlot-verifier",
+            "sub": baseline.get("host", "tlot-host"),
+            "jti": secrets.token_hex(8),
+            "iat": now,
+            "exp": now + TOKEN_TTL_SECONDS,
+            "epoch": epoch,
+            "verdict": "TRUSTED",
+            "ak_fp": baseline.get("ak_fingerprint_sha256", "")[:24],
+            "pcr0": att.get("pcrs", {}).get("0", "")[:24],
+            "pcr10": att.get("pcrs", {}).get("10", "")[:24],
+        }
+        header_b64 = b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+        payload_b64 = b64url_encode(json.dumps(claims, separators=(",", ":")).encode())
+        signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+        sig = hmac.new(TOKEN_SECRET, signing_input, hashlib.sha256).digest()
+        token = f"{header_b64}.{payload_b64}.{b64url_encode(sig)}"
+        workload_state["tokens_issued"] += 1
+        workload_state["active_token"] = token
+        workload_state["active_claims"] = claims
+    return token, claims
+
+
+def verify_workload_token(token):
+    """Verify JWT signature, expiry, revocation epoch, and live host trust state."""
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return False, "Malformed JWT", None, 0
+        signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
+        expected_sig = hmac.new(TOKEN_SECRET, signing_input, hashlib.sha256).digest()
+        if not hmac.compare_digest(expected_sig, b64url_decode(parts[2])):
+            return False, "Invalid JWT signature", None, 0
+        claims = json.loads(b64url_decode(parts[1]).decode("utf-8"))
+    except Exception as exc:
+        return False, f"JWT parse error: {exc}", None, 0
+
+    now = int(time.time())
+    if claims.get("exp", 0) <= now:
+        return False, "Token expired (short-lived attested lease elapsed)", claims, 0
+
+    with state_lock:
+        current_epoch = workload_state["revocation_epoch"]
+    if claims.get("epoch") != current_epoch:
+        return False, "Token REVOKED: host failed attestation after token issuance", claims, 0
+
+    if BASELINE_FILE.exists():
+        b = json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
+        att = b.get("last_attestation") or {}
+        if att.get("verdict") != "TRUSTED":
+            return False, f"Host verdict is {att.get('verdict', 'UNKNOWN')} (access denied)", claims, 0
+
+    return True, "Valid", claims, claims["exp"] - now
+
+
+def call_protected_workload(mint_if_trusted=True):
+    """Call tlot-workload /secret using an attested JWT (or stale token to prove revocation)."""
+    with state_lock:
+        token = workload_state["active_token"]
+        claims = workload_state["active_claims"]
+        cur_epoch = workload_state["revocation_epoch"]
+
+    now = int(time.time())
+    need_mint = (
+        (token is None)
+        or (not claims)
+        or (claims.get("exp", 0) <= now)
+        or (claims.get("epoch") != cur_epoch)
+    )
+    if mint_if_trusted and need_mint:
+        try:
+            token, claims = issue_workload_token()
+        except PermissionError as exc:
+            if token is None:
+                res = {"access": "DENIED", "http_status": 403, "reason": str(exc), "timestamp": utc_now()}
+                with state_lock:
+                    workload_state["last_workload_check"] = res
+                return 403, res
+
+    req = urllib.request.Request(
+        f"{WORKLOAD_URL.rstrip('/')}/secret",
+        headers={"Authorization": f"Bearer {token}"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            data["http_status"] = resp.status
+            with state_lock:
+                workload_state["last_workload_check"] = data
+            return resp.status, data
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(body)
+        except Exception:
+            data = {"access": "REVOKED", "reason": body}
+        data["http_status"] = exc.code
+        with state_lock:
+            workload_state["last_workload_check"] = data
+        return exc.code, data
+    except Exception as exc:
+        res = {"access": "ERROR", "http_status": 502, "reason": str(exc), "timestamp": utc_now()}
+        with state_lock:
+            workload_state["last_workload_check"] = res
+        return 502, res
+
+
+def render_prometheus_metrics():
+    """Render Prometheus text exposition format metrics."""
+    trusted_val = 0
+    ima_entries = 0
+    ima_violations = 0
+    if BASELINE_FILE.exists():
+        b = json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
+        att = b.get("last_attestation") or {}
+        trusted_val = 1 if att.get("verdict") == "TRUSTED" else 0
+        ima_entries = att.get("ima_total_entries", 0)
+        ima_violations = len(att.get("ima_violations", []))
+
+    nodes_count = len(load_fleet_nodes())
+    with state_lock:
+        ws = dict(workload_state)
+
+    lines = [
+        "# HELP tlot_node_trusted 1 if node passed cryptographic TPM 2.0 + IMA attestation, else 0",
+        "# TYPE tlot_node_trusted gauge",
+        f'tlot_node_trusted{{node="tlot-host"}} {trusted_val}',
+        "# HELP tlot_ima_entries_total Total Linux IMA runtime measurements recorded",
+        "# TYPE tlot_ima_entries_total gauge",
+        f'tlot_ima_entries_total{{node="tlot-host"}} {ima_entries}',
+        "# HELP tlot_ima_violations_total Active IMA integrity violations detected",
+        "# TYPE tlot_ima_violations_total gauge",
+        f'tlot_ima_violations_total{{node="tlot-host"}} {ima_violations}',
+        "# HELP tlot_attestations_total Total attestation challenges executed",
+        "# TYPE tlot_attestations_total counter",
+        f'tlot_attestations_total {ws["attestations_total"]}',
+        "# HELP tlot_attestations_failed_total Total failed attestation challenges",
+        "# TYPE tlot_attestations_failed_total counter",
+        f'tlot_attestations_failed_total {ws["attestations_failed"]}',
+        "# HELP tlot_workload_tokens_issued_total Total TPM-attested workload JWTs issued",
+        "# TYPE tlot_workload_tokens_issued_total counter",
+        f'tlot_workload_tokens_issued_total {ws["tokens_issued"]}',
+        "# HELP tlot_workload_tokens_revoked_total Total attested workload JWTs revoked on tamper",
+        "# TYPE tlot_workload_tokens_revoked_total counter",
+        f'tlot_workload_tokens_revoked_total {ws["tokens_revoked"]}',
+        "# HELP tlot_fleet_nodes_total Total nodes registered in verifier fleet",
+        "# TYPE tlot_fleet_nodes_total gauge",
+        f"tlot_fleet_nodes_total {nodes_count}",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def background_monitor_loop():
@@ -496,11 +736,26 @@ def build_dashboard_state():
 
     with history_lock:
         hist = list(attest_history[-25:])
+    with state_lock:
+        now = int(time.time())
+        claims = workload_state["active_claims"]
+        ttl = max(0, claims["exp"] - now) if claims else 0
+        wl_summary = {
+            "revocation_epoch": workload_state["revocation_epoch"],
+            "tokens_issued": workload_state["tokens_issued"],
+            "tokens_revoked": workload_state["tokens_revoked"],
+            "active_token_jti": claims.get("jti") if claims else None,
+            "active_token_ttl": ttl,
+            "active_token_revoked": bool(claims and claims.get("epoch") != workload_state["revocation_epoch"]),
+            "last_workload_check": workload_state["last_workload_check"],
+        }
 
     return {
         "timestamp": utc_now(),
         "host": host_info,
         "bmc": bmc_info,
+        "nodes": load_fleet_nodes(),
+        "workload": wl_summary,
         "verifier": {
             "enrolled": baseline_summary is not None,
             "baseline": baseline_summary,
@@ -565,6 +820,15 @@ class VerifierHandler(BaseHTTPRequestHandler):
                 self._send_json(404, {"error": "dashboard.html not found"})
         elif self.path == "/api/v1/dashboard":
             self._send_json(200, build_dashboard_state())
+        elif self.path == "/metrics":
+            body = render_prometheus_metrics().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/api/v1/nodes":
+            self._send_json(200, {"nodes": load_fleet_nodes()})
         elif self.path == "/health":
             self._send_json(200, {
                 "status": "ok",
@@ -638,6 +902,31 @@ class VerifierHandler(BaseHTTPRequestHandler):
                 result = attest_host(quarantine_on_fail=q_flag)
                 code = 200 if result["verdict"] == "TRUSTED" else 409
                 self._send_json(code, {"tamper": tamper, **result})
+            elif self.path == "/api/v1/nodes/register":
+                node = register_fleet_node(
+                    body.get("id", ""),
+                    body.get("agent_url", ""),
+                    body.get("bmc_url", ""),
+                    body.get("kind", "live-host"),
+                )
+                self._send_json(201, {"status": "registered", "node": node})
+            elif self.path == "/api/v1/workload/token":
+                try:
+                    token, claims = issue_workload_token()
+                    self._send_json(200, {"token": token, "claims": claims, "ttl_seconds": TOKEN_TTL_SECONDS})
+                except PermissionError as exc:
+                    self._send_json(403, {"error": str(exc)})
+            elif self.path == "/api/v1/workload/verify":
+                ok, reason, claims, ttl = verify_workload_token(body.get("token", ""))
+                self._send_json(200 if ok else 403, {
+                    "valid": ok,
+                    "reason": reason,
+                    "claims": claims,
+                    "expires_in_seconds": ttl,
+                })
+            elif self.path == "/api/v1/demo/workload":
+                code, res = call_protected_workload(mint_if_trusted=True)
+                self._send_json(code, res)
             elif self.path == "/api/v1/bmc/reset":
                 reset_type = body.get("ResetType", "")
                 res = bmc_request(
