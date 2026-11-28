@@ -83,16 +83,43 @@
     .c-warn { color: var(--warn); }
     .c-alert { color: var(--alert); }
 
-    /* Understated Instrument Controls */
+    /* Single-Row Operator Toolbar */
     .toolbar {
       display: flex;
       flex-wrap: wrap;
       gap: 8px 10px;
       align-items: center;
-      padding: 12px 0 16px;
+      justify-content: space-between;
+      padding: 10px 0 14px;
       border-bottom: 1px solid var(--rule);
       margin-bottom: 28px;
       font-family: var(--sans);
+    }
+    .toolbar-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .seg {
+      display: inline-flex;
+      border: 1px solid #9ca3af;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .seg button {
+      border: none;
+      border-right: 1px solid var(--rule);
+      border-radius: 0;
+      padding: 5px 9px;
+    }
+    .seg button:last-child { border-right: none; }
+    .seg-label {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      padding: 5px 8px;
+      background: var(--paper-tint);
+      border-right: 1px solid var(--rule);
     }
 
     .toolbar-sep {
@@ -216,20 +243,34 @@
     @media (max-width: 780px) { .chain { grid-template-columns: 1fr; } }
 
     .stage {
-      padding: 14px 12px 14px 0;
+      padding: 14px 12px;
       cursor: pointer;
       position: relative;
       border-right: 1px solid var(--rule);
-      padding-left: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
       transition: background 0.12s ease;
     }
-    .stage:first-child { padding-left: 4px; }
+    .stage:first-child { padding-left: 6px; }
     .stage:last-child { border-right: none; }
     .stage:hover { background: var(--paper-tint); }
     .stage.selected { background: var(--paper-tint); box-shadow: inset 0 3px 0 var(--ink); }
     .stage.bad { box-shadow: inset 0 3px 0 var(--alert); }
 
+    .stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
     .stage-idx {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+    .stage-arrow {
       font-family: var(--mono);
       font-size: 12px;
       color: var(--ink-secondary);
@@ -238,21 +279,47 @@
       font-family: var(--serif);
       font-size: 15px;
       font-weight: 600;
-      margin: 3px 0 6px;
+      margin: 2px 0 4px;
     }
     .stage-data {
       font-family: var(--mono);
       font-size: 12px;
       color: var(--ink-secondary);
       font-variant-numeric: tabular-nums;
-      line-height: 1.45;
+      line-height: 1.5;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .stage-state {
       font-family: var(--mono);
       font-size: 12px;
       font-weight: 700;
-      margin-top: 8px;
+      margin-top: 4px;
     }
+    .actor-btn {
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 8px;
+      width: 100%;
+      text-align: left;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--alert);
+      border: 1px dashed var(--alert);
+      background: var(--paper);
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    .actor-btn:hover { background: #fef2f2; border-style: solid; }
+    .actor-btn.neutral {
+      color: var(--ink-secondary);
+      border-color: var(--rule);
+      cursor: default;
+    }
+    .actor-btn.neutral:hover { background: var(--paper); border-style: dashed; }
 
     /* Pure Tufte Data Table */
     table {
@@ -363,26 +430,27 @@
     </header>
 
     <nav class="toolbar" aria-label="Attestation and BMC controls">
-      <button class="primary" onclick="doEnroll()">Enroll &amp; trust</button>
-      <button onclick="doAttest(false)">Run attestation</button>
-      <button class="danger" onclick="doTamperDemo()">Simulate tamper</button>
-      <button onclick="doWorkloadCheck()">Request workload secret</button>
-      <button class="danger" onclick="doAttest(true)">Attest + quarantine</button>
-      <button onclick="doReplayDemo()">Test quote replay</button>
-      <span class="toolbar-sep" aria-hidden="true"></span>
-      <button class="danger" onclick="doBmcReset('ForceOff')">BMC ForceOff</button>
-      <button onclick="doBmcReset('On')">BMC Power On</button>
-      <button onclick="doBmcReset('ForceRestart')">BMC Restart</button>
-      <button class="danger" onclick="doFirmwareSwap()">Swap firmware ROM</button>
-      <span class="toolbar-sep" aria-hidden="true"></span>
-      <label class="toggle">
-        <input type="checkbox" id="chk-monitor" onchange="updateMonitorConfig()" />
-        Poll every 10s
-      </label>
-      <label class="toggle">
-        <input type="checkbox" id="chk-autoq" onchange="updateMonitorConfig()" />
-        Auto-quarantine
-      </label>
+      <div class="toolbar-group">
+        <button class="primary" onclick="doEnroll()">Enroll &amp; trust</button>
+        <button onclick="doAttest(false)">Run attestation</button>
+        <button onclick="doWorkloadCheck()">Request secret</button>
+      </div>
+      <div class="toolbar-group">
+        <div class="seg" role="group" aria-label="BMC Power">
+          <span class="seg-label">BMC</span>
+          <button onclick="doBmcReset('On')">On</button>
+          <button class="danger" onclick="doBmcReset('ForceOff')">Off</button>
+          <button onclick="doBmcReset('ForceRestart')">Restart</button>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="chk-monitor" onchange="updateMonitorConfig()" />
+          Poll 10s
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="chk-autoq" onchange="updateMonitorConfig()" />
+          Auto-quarantine
+        </label>
+      </div>
     </nav>
 
     <div id="notice" class="notice" role="status" aria-live="polite"></div>
@@ -571,46 +639,60 @@
       const imaBad = (att?.ima_violations || []).length > 0 || att?.ima_pcr10_replay_valid === false;
       const verdict = att?.verdict || (v.enrolled ? "ENROLLED" : "UNENROLLED");
 
+      const boltSvg = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8l1-5.5z"/></svg>`;
+      const lockSvg = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>`;
+
       const stages = [
         {
           key: "firmware", idx: "01", title: "UEFI Firmware",
-          data: `PCR 0: ${shortHex(host.pcrs?.["0"], 10)}<br/>ROM: ${shortHex(bmc.firmware?.sha256, 10)}`,
+          data: `PCR 0: ${shortHex(host.pcrs?.["0"], 8)}<br/>ROM: ${shortHex(bmc.firmware?.sha256, 8)}`,
           state: bootBad ? "DRIFT" : (bmc.firmware?.measured_boot ? "Measured" : "Pending"),
-          cls: bootBad ? "c-alert" : "c-ok", bad: bootBad
+          cls: bootBad ? "c-alert" : "c-ok", bad: bootBad,
+          action: `<button class="actor-btn" onclick="event.stopPropagation(); doFirmwareSwap()" title="Bad actor: swap UEFI firmware ROM via Redfish SimpleUpdate">${boltSvg} Swap ROM</button>`
         },
         {
           key: "grub", idx: "02", title: "GRUB2 EFI",
-          data: `PCR 8: ${shortHex(host.pcrs?.["8"], 10)}<br/>PCR 9: ${shortHex(host.pcrs?.["9"], 10)}`,
+          data: `PCR 8: ${shortHex(host.pcrs?.["8"], 8)}<br/>PCR 9: ${shortHex(host.pcrs?.["9"], 8)}`,
           state: bootBad ? "DRIFT" : (host.health?.ima_enabled ? "IMA active" : "Booting"),
-          cls: bootBad ? "c-alert" : "c-ok", bad: bootBad
+          cls: bootBad ? "c-alert" : "c-ok", bad: bootBad,
+          action: `<span class="actor-btn neutral" title="Kernel & cmdline locked by PCR 8/9">${lockSvg} Cmdline locked</span>`
         },
         {
           key: "ima", idx: "03", title: "Kernel IMA",
-          data: `Files: ${host.ima_count ?? 0}<br/>PCR 10: ${shortHex(host.pcrs?.["10"], 10)}`,
+          data: `Files: ${host.ima_count ?? 0}<br/>PCR 10: ${shortHex(host.pcrs?.["10"], 8)}`,
           state: imaBad ? "VIOLATION" : (att?.ima_pcr10_replay_valid ? "Replay OK" : "Measuring"),
-          cls: imaBad ? "c-alert" : "c-ok", bad: imaBad
+          cls: imaBad ? "c-alert" : "c-ok", bad: imaBad,
+          action: `<button class="actor-btn" onclick="event.stopPropagation(); doTamperDemo()" title="Bad actor: execute untrusted script in /tmp">${boltSvg} Inject /tmp</button>`
         },
         {
           key: "tpm", idx: "04", title: "TPM 2.0",
-          data: `AK: ${shortHex(v.baseline?.ak_fingerprint_sha256, 10)}<br/>Nonce: ${shortHex(att?.nonce, 10)}`,
+          data: `AK: ${shortHex(v.baseline?.ak_fingerprint_sha256, 8)}<br/>Nonce: ${shortHex(att?.nonce, 8)}`,
           state: att?.quote_signature_valid ? "Quote valid" : (v.enrolled ? "AK enrolled" : "Waiting"),
-          cls: att?.quote_signature_valid === false ? "c-alert" : "c-ok", bad: att?.quote_signature_valid === false
+          cls: att?.quote_signature_valid === false ? "c-alert" : "c-ok", bad: att?.quote_signature_valid === false,
+          action: `<button class="actor-btn" onclick="event.stopPropagation(); doReplayDemo()" title="Bad actor: replay signed quote with stale nonce">${boltSvg} Replay quote</button>`
         },
         {
           key: "verifier", idx: "05", title: "Verifier &amp; BMC",
           data: `Power: ${bmc.power_state || "Off"}<br/>QMP: ${bmc.qmp_status || "--"}`,
           state: bmc.power_state === "Paused" ? "QUARANTINED" : verdict,
           cls: verdict === "UNTRUSTED" || bmc.power_state === "Paused" ? "c-alert" : (verdict === "TRUSTED" ? "c-ok" : "c-warn"),
-          bad: verdict === "UNTRUSTED" || bmc.power_state === "Paused"
+          bad: verdict === "UNTRUSTED" || bmc.power_state === "Paused",
+          action: `<button class="actor-btn" onclick="event.stopPropagation(); doAttest(true)" title="Enforce: attest and halt host via BMC if untrusted">${boltSvg} Quarantine</button>`
         }
       ];
 
-      document.getElementById("chain").innerHTML = stages.map(s => `
+      document.getElementById("chain").innerHTML = stages.map((s, i) => `
         <div class="stage ${selectedStage === s.key ? "selected" : ""} ${s.bad ? "bad" : ""}" onclick="selectStage('${s.key}')">
-          <div class="stage-idx">${s.idx}</div>
-          <div class="stage-title">${s.title}</div>
-          <div class="stage-data">${s.data}</div>
-          <div class="stage-state ${s.cls}">${s.state}</div>
+          <div>
+            <div class="stage-head">
+              <span class="stage-idx">${s.idx}</span>
+              ${i < stages.length - 1 ? '<span class="stage-arrow" aria-hidden="true">→</span>' : ''}
+            </div>
+            <div class="stage-title">${s.title}</div>
+            <div class="stage-data">${s.data}</div>
+            <div class="stage-state ${s.cls}">${s.state}</div>
+          </div>
+          ${s.action}
         </div>
       `).join("");
     }

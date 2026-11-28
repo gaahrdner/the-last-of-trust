@@ -674,25 +674,41 @@ def render_prometheus_metrics():
 
 
 def background_monitor_loop():
-    """Optional continuous attestation loop controlled by attest_interval_seconds."""
+    """Auto-attest when host transitions offline->online, plus optional periodic polling."""
+    was_online = False
+    last_poll = 0.0
     while True:
-        interval = runtime_config.get("attest_interval_seconds", 0)
-        if interval <= 0:
-            time.sleep(5)
-            continue
-        time.sleep(interval)
+        time.sleep(3)
         if not BASELINE_FILE.exists():
             continue
+        # Detect host coming online (e.g. after boot or firmware swap)
+        is_online = False
         try:
-            res = attest_host()
-            print(
-                f"[tlot-verifier] [monitor] verdict={res['verdict']} "
-                f"ima_replay={res['ima_pcr10_replay_valid']} "
-                f"violations={len(res['ima_violations'])}",
-                flush=True,
-            )
-        except Exception as exc:
-            print(f"[tlot-verifier] [monitor] error: {exc}", flush=True)
+            h = http_json(f"{HOST_AGENT_URL}/health", timeout=2)
+            is_online = bool(h.get("tpm_device") and h.get("ima_enabled"))
+        except Exception:
+            is_online = False
+
+        now = time.time()
+        interval = runtime_config.get("attest_interval_seconds", 0)
+        transition_online = is_online and not was_online
+        periodic_due = is_online and interval > 0 and (now - last_poll) >= interval
+        was_online = is_online
+
+        if transition_online or periodic_due:
+            last_poll = now
+            try:
+                res = attest_host()
+                reason = "boot-online" if transition_online else "periodic"
+                print(
+                    f"[tlot-verifier] [monitor:{reason}] verdict={res['verdict']} "
+                    f"ima_replay={res['ima_pcr10_replay_valid']} "
+                    f"boot_drifts={len(res['boot_pcr_mismatches'])} "
+                    f"violations={len(res['ima_violations'])}",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(f"[tlot-verifier] [monitor] error: {exc}", flush=True)
 
 
 def build_dashboard_state():
