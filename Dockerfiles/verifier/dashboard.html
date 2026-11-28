@@ -434,6 +434,7 @@
       color: var(--ink-secondary);
       line-height: 1.5;
       margin-bottom: 10px;
+      overflow-wrap: anywhere;
     }
     .pod-stack { display: flex; flex-direction: column; gap: 6px; min-height: 82px; }
     .pod {
@@ -449,8 +450,8 @@
       animation: podArrive 0.35s ease;
     }
     .pod.moved {
-      border-color: var(--warn);
-      background: #fffbeb;
+      border-color: var(--ok);
+      background: #f0fdf4;
     }
     .pod.daemon {
       border-style: dashed;
@@ -824,9 +825,9 @@
           </div>
           <div class="pod-stack">
             ${(n.pods || []).map(p => `
-              <div class="pod ${p.status === "Rescheduled" ? "moved" : ""} ${p.sensitive ? "" : "daemon"}">
+              <div class="pod ${p.status.includes("failover") ? "moved" : ""} ${p.sensitive ? "" : "daemon"}">
                 <span>${p.name}</span>
-                <span class="${p.status === "Rescheduled" ? "c-warn" : (p.sensitive ? "c-ok" : "")}">${p.status}</span>
+                <span class="${p.sensitive ? "c-ok" : ""}">${p.status}</span>
               </div>
             `).join("")}
           </div>

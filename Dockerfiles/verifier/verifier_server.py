@@ -104,7 +104,7 @@ def sync_cluster_state(verdict, bmc_power):
                     dest = targets[ti % len(targets)]
                     ti += 1
                     p["node"] = dest
-                    p["status"] = "Rescheduled"
+                    p["status"] = "Running (failover)"
                     record_cluster_event(
                         "PodEvicted",
                         f"{p['name']} evicted from tlot-host → rescheduled on {dest} (new attested lease)",
