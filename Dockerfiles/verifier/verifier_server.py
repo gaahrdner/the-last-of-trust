@@ -576,22 +576,13 @@ def verify_workload_token(token):
 
 
 def call_protected_workload(mint_if_trusted=True):
-    """Call tlot-workload /secret using an attested JWT (or stale token to prove revocation)."""
+    """Call tlot-workload /secret using a fresh attested JWT (or revoked token when UNTRUSTED)."""
     with state_lock:
         token = workload_state["active_token"]
-        claims = workload_state["active_claims"]
-        cur_epoch = workload_state["revocation_epoch"]
 
-    now = int(time.time())
-    need_mint = (
-        (token is None)
-        or (not claims)
-        or (claims.get("exp", 0) <= now)
-        or (claims.get("epoch") != cur_epoch)
-    )
-    if mint_if_trusted and need_mint:
+    if mint_if_trusted:
         try:
-            token, claims = issue_workload_token()
+            token, _ = issue_workload_token()
         except PermissionError as exc:
             if token is None:
                 res = {"access": "DENIED", "http_status": 403, "reason": str(exc), "timestamp": utc_now()}
