@@ -20,6 +20,7 @@ jobs:
           shellcheck -e SC1091,SC2086 \
             Dockerfiles/host/scripts/setup_tpm.sh \
             Dockerfiles/host/scripts/start_host.sh \
+            k8s/agent/entrypoint.sh \
             scripts/verify.sh \
             scripts/attacks/*.sh
 
@@ -29,7 +30,8 @@ jobs:
             Dockerfiles/host/scripts/tlot_agent.py \
             Dockerfiles/bmc/scripts/bmc_server.py \
             Dockerfiles/verifier/verifier_server.py \
-            Dockerfiles/workload/workload_server.py
+            Dockerfiles/workload/workload_server.py \
+            k8s/node-controller/controller.py
 
       - name: Validate Docker Compose config
         run: docker compose config -q

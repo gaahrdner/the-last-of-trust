@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tlot-verifier-state
+  namespace: tlot-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tlot-verifier
+  namespace: tlot-system
+  labels:
+    app: tlot-verifier
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tlot-verifier
+  template:
+    metadata:
+      labels:
+        app: tlot-verifier
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8888"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: verifier
+          image: ghcr.io/gaahrdner/the-last-of-trust-verifier:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8888
+          env:
+            - name: VERIFIER_PORT
+              value: "8888"
+            - name: ATTEST_INTERVAL_SECONDS
+              value: "30"
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/verifier
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8888
+            initialDelaySeconds: 3
+            periodSeconds: 10
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: tlot-verifier-state
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tlot-verifier
+  namespace: tlot-system
+spec:
+  selector:
+    app: tlot-verifier
+  ports:
+    - name: http
+      port: 8888
+      targetPort: 8888

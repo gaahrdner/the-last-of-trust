@@ -96,6 +96,9 @@ See [docs/MEASURED_BOOT_ARCHITECTURE.md](docs/MEASURED_BOOT_ARCHITECTURE.md) for
 | `make attack-injection` | Run Attack 01: untrusted runtime script injection (caught by IMA + PCR 10) |
 | `make attack-replay` | Run Attack 02: TPM 2.0 quote replay with stale nonce (rejected with HTTP 401) |
 | `make attack-quarantine` | Run Attack 03: tamper -> verifier BMC `ForceOff` quarantine -> Redfish `On` recovery |
+| `make attack-firmware-swap` | Run Attack 04: live UEFI firmware swap via Redfish `SimpleUpdate` (PCR 0/4/7 drift + workload revocation) |
+| `make workload` | Request a secret from the attestation-gated workload (`:8090/secret`) |
+| `make metrics` | Fetch Prometheus exposition metrics from `tlot-verifier` |
 | `make ssh` | SSH into the guest (`lab` / `lab` on port `2222`) |
 | `make clean` | Stop containers and wipe persistent VM, TPM, and verifier volumes |
 
@@ -118,6 +121,10 @@ See [docs/MEASURED_BOOT_ARCHITECTURE.md](docs/MEASURED_BOOT_ARCHITECTURE.md) for
 | `tlot-bmc` | `8443` | Redfish HTTPS API (Basic Auth `root:0penBmc`) |
 | `tlot-verifier` | `8888` | Live Tufte Web Dashboard (`http://localhost:8888`), Attestation API, Fleet Registry (`/api/v1/nodes`), Workload JWT Issuer (`/api/v1/workload/*`), and Prometheus `/metrics` |
 | `tlot-workload` | `8090` | Attestation-gated live workload API (`/secret`) — grants access only to valid, unrevoked TPM-bound JWTs |
+
+## Kubernetes Deployment
+
+See [k8s/README.md](k8s/README.md) for the Kustomize manifests (`tlot-agent` DaemonSet, `tlot-verifier` Deployment, and `tlot-node-controller` automatic `NoExecute` node tainting).
 
 ## Custom Coreboot Firmware (Optional, x86_64)
 
